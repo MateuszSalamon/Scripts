@@ -1,0 +1,165 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+if ! command -v ssh-keygen >/dev/null 2>&1; then
+  echo "Error: ssh-keygen is not installed or not in PATH." >&2
+  exit 1
+fi
+
+mkdir -p "$HOME/.ssh"
+chmod 700 "$HOME/.ssh"
+
+requested_type=""
+key_path=""
+comment=""
+force_overwrite=0
+key_type=""
+extra_args=()
+default_file=""
+
+usage() {
+  cat <<'EOF'
+Usage: gen-ssh-key.sh [-t ed25519|ecdsa|rsa] [-f path] [-C comment] [-y]
+
+Options:
+  -t, --type     Key type: ed25519, ecdsa (521-bit), or rsa (4096-bit)
+  -f, --file     Output private key path
+  -C, --comment  Key comment (default: user@hostname)
+  -y, --yes      Overwrite existing key without prompting
+  -h, --help     Show this help message
+EOF
+}
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    -t|--type)
+      [[ $# -ge 2 ]] || { echo "Error: $1 requires an argument." >&2; exit 1; }
+      requested_type="$2"
+      shift 2
+      ;;
+    -f|--file)
+      [[ $# -ge 2 ]] || { echo "Error: $1 requires an argument." >&2; exit 1; }
+      key_path="$2"
+      shift 2
+      ;;
+    -C|--comment)
+      [[ $# -ge 2 ]] || { echo "Error: $1 requires an argument." >&2; exit 1; }
+      comment="$2"
+      shift 2
+      ;;
+    -y|--yes)
+      force_overwrite=1
+      shift
+      ;;
+    -h|--help)
+      usage
+      exit 0
+      ;;
+    -*)
+      echo "Error: unknown option '$1'." >&2
+      usage >&2
+      exit 1
+      ;;
+    *)
+      if [[ -z "$requested_type" ]]; then
+        requested_type="$1"
+        shift
+      else
+        echo "Error: unexpected argument '$1'." >&2
+        usage >&2
+        exit 1
+      fi
+      ;;
+  esac
+done
+
+configure_type() {
+  case "$1" in
+    ed25519)
+      key_type="ed25519"
+      extra_args=()
+      default_file="$HOME/.ssh/id_ed25519"
+      ;;
+    ecdsa)
+      key_type="ecdsa"
+      extra_args=(-b 521)
+      default_file="$HOME/.ssh/id_ecdsa"
+      ;;
+    rsa)
+      key_type="rsa"
+      extra_args=(-b 4096)
+      default_file="$HOME/.ssh/id_rsa"
+      ;;
+    *)
+      return 1
+      ;;
+  esac
+}
+
+if [[ -n "$requested_type" ]]; then
+  if ! configure_type "$requested_type"; then
+    echo "Error: unsupported key type '$requested_type'. Use ed25519, ecdsa, or rsa." >&2
+    exit 1
+  fi
+else
+  echo "Select SSH key type:"
+  PS3="Enter choice (1-4): "
+  options=("ed25519 (recommended)" "ecdsa" "rsa (4096-bit)" "Quit")
+
+  select opt in "${options[@]}"; do
+    case "${REPLY:-}" in
+      1) configure_type "ed25519" && break ;;
+      2) configure_type "ecdsa" && break ;;
+      3) configure_type "rsa" && break ;;
+      4) echo "Aborted."; exit 0 ;;
+      *)
+        if [[ -z "${REPLY:-}" ]]; then
+          echo "Error: no input received." >&2
+          exit 1
+        fi
+        echo "Invalid selection. Please enter 1, 2, 3, or 4."
+        ;;
+    esac
+  done
+fi
+
+[[ -n "$key_type" ]] || { echo "Error: key type was not configured." >&2; exit 1; }
+
+if [[ -z "$key_path" ]]; then
+  read -r -p "Output key path [$default_file]: " key_path
+  key_path="${key_path:-$default_file}"
+fi
+
+# Expand leading ~ if present
+if [[ "$key_path" == "~"* ]]; then
+  key_path="${key_path/#\~/$HOME}"
+fi
+
+mkdir -p "$(dirname "$key_path")"
+
+if [[ -e "$key_path" ]] && [[ "$force_overwrite" -ne 1 ]]; then
+  read -r -p "File '$key_path' already exists. Type 'yes' to overwrite: " overwrite
+  if [[ "${overwrite,,}" != "yes" ]]; then
+    echo "Aborted without overwriting existing key."
+    exit 1
+  fi
+  rm -f "$key_path" "${key_path}.pub"
+elif [[ -e "$key_path" ]] && [[ "$force_overwrite" -eq 1 ]]; then
+  rm -f "$key_path" "${key_path}.pub"
+fi
+
+if [[ -z "$comment" ]]; then
+  current_user="${USER:-$(id -un)}"
+  default_comment="${current_user}@$(hostname)"
+  read -r -p "Key comment [$default_comment]: " comment
+  comment="${comment:-$default_comment}"
+fi
+
+ssh-keygen -t "$key_type" "${extra_args[@]}" -C "$comment" -f "$key_path"
+
+chmod 600 "$key_path"
+chmod 644 "${key_path}.pub"
+
+echo ""
+echo "Generated public key:"
+cat "${key_path}.pub"
