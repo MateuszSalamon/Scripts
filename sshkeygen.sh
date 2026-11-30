@@ -6,9 +6,6 @@ if ! command -v ssh-keygen >/dev/null 2>&1; then
   exit 1
 fi
 
-mkdir -p "$HOME/.ssh"
-chmod 700 "$HOME/.ssh"
-
 requested_type=""
 key_path=""
 comment=""
@@ -56,6 +53,10 @@ while [[ $# -gt 0 ]]; do
       usage
       exit 0
       ;;
+    --)
+      shift
+      break
+      ;;
     -*)
       echo "Error: unknown option '$1'." >&2
       usage >&2
@@ -73,6 +74,9 @@ while [[ $# -gt 0 ]]; do
       ;;
   esac
 done
+
+mkdir -p "$HOME/.ssh"
+chmod 700 "$HOME/.ssh"
 
 configure_type() {
   case "$1" in
@@ -127,20 +131,30 @@ fi
 [[ -n "$key_type" ]] || { echo "Error: key type was not configured." >&2; exit 1; }
 
 if [[ -z "$key_path" ]]; then
-  read -r -p "Output key path [$default_file]: " key_path
+  if ! read -r -p "Output key path [$default_file]: " key_path; then
+    echo ""
+    echo "Aborted."
+    exit 1
+  fi
   key_path="${key_path:-$default_file}"
 fi
 
-# Expand leading ~ if present
-if [[ "$key_path" == "~"* ]]; then
-  key_path="${key_path/#\~/$HOME}"
+# Expand ~ or ~/... to $HOME
+if [[ "$key_path" == "~" ]]; then
+  key_path="$HOME"
+elif [[ "$key_path" == "~/"* ]]; then
+  key_path="$HOME/${key_path#~/}"
 fi
 
 mkdir -p "$(dirname "$key_path")"
 
-if [[ -e "$key_path" ]]; then
+if [[ -e "$key_path" || -e "${key_path}.pub" ]]; then
   if [[ "$force_overwrite" -ne 1 ]]; then
-    read -r -p "File '$key_path' already exists. Type 'yes' to overwrite: " overwrite
+    if ! read -r -p "Key already exists at '$key_path'. Type 'yes' to overwrite: " overwrite; then
+      echo ""
+      echo "Aborted without overwriting existing key."
+      exit 1
+    fi
     case "$overwrite" in
       yes|YES|Yes) ;;
       *)
@@ -156,7 +170,11 @@ if [[ -z "$comment" ]]; then
   current_user="${USER:-$(id -un)}"
   host_name="${HOSTNAME:-$(command -v hostname >/dev/null 2>&1 && hostname || uname -n)}"
   default_comment="${current_user}@${host_name}"
-  read -r -p "Key comment [$default_comment]: " comment
+  if ! read -r -p "Key comment [$default_comment]: " comment; then
+    echo ""
+    echo "Aborted."
+    exit 1
+  fi
   comment="${comment:-$default_comment}"
 fi
 
