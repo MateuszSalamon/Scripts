@@ -14,6 +14,17 @@ key_type=""
 extra_args=()
 default_file=""
 script_name="$(basename "$0")"
+tmp_private=""
+tmp_public=""
+
+cleanup() {
+  local exit_code=$?
+  if [[ -n "$tmp_private" ]]; then
+    rm -f "$tmp_private" "$tmp_public"
+  fi
+  exit "$exit_code"
+}
+trap cleanup EXIT INT TERM
 
 usage() {
   cat <<EOF
@@ -74,9 +85,6 @@ while [[ $# -gt 0 ]]; do
       ;;
   esac
 done
-
-mkdir -p "$HOME/.ssh"
-chmod 700 "$HOME/.ssh"
 
 configure_type() {
   case "$1" in
@@ -146,7 +154,11 @@ elif [[ "$key_path" == "~/"* ]]; then
   key_path="$HOME/${key_path#~/}"
 fi
 
-mkdir -p "$(dirname "$key_path")"
+# Reject trailing slashes or existing directories
+if [[ "$key_path" == */ || -d "$key_path" ]]; then
+  echo "Error: output path '$key_path' cannot be a directory or end with '/'." >&2
+  exit 1
+fi
 
 if [[ -e "$key_path" || -e "${key_path}.pub" ]]; then
   if [[ "$force_overwrite" -ne 1 ]]; then
@@ -163,7 +175,6 @@ if [[ -e "$key_path" || -e "${key_path}.pub" ]]; then
         ;;
     esac
   fi
-  rm -f "$key_path" "${key_path}.pub"
 fi
 
 if [[ -z "$comment" ]]; then
@@ -178,10 +189,29 @@ if [[ -z "$comment" ]]; then
   comment="${comment:-$default_comment}"
 fi
 
-ssh-keygen -t "$key_type" ${extra_args[@]+"${extra_args[@]}"} -C "$comment" -f "$key_path"
+# Create target directory (and ~/.ssh if needed) only after validation and prompts succeed
+target_dir="$(dirname "$key_path")"
+if [[ "$target_dir" == "$HOME/.ssh" ]]; then
+  mkdir -p "$HOME/.ssh"
+  chmod 700 "$HOME/.ssh"
+else
+  mkdir -p "$target_dir"
+fi
 
-chmod 600 "$key_path"
-chmod 644 "${key_path}.pub"
+# Generate into a temporary path first so existing keys stay intact on failure or Ctrl+C
+tmp_base="$(mktemp "${target_dir}/.tmp_ssh_key.XXXXXX")"
+rm -f "$tmp_base"
+tmp_private="$tmp_base"
+tmp_public="${tmp_base}.pub"
+
+ssh-keygen -t "$key_type" ${extra_args[@]+"${extra_args[@]}"} -C "$comment" -f "$tmp_private"
+
+chmod 600 "$tmp_private"
+chmod 644 "$tmp_public"
+mv -f "$tmp_private" "$key_path"
+mv -f "$tmp_public" "${key_path}.pub"
+tmp_private=""
+tmp_public=""
 
 echo ""
 echo "Generated public key:"
