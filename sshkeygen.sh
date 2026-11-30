@@ -16,10 +16,11 @@ force_overwrite=0
 key_type=""
 extra_args=()
 default_file=""
+script_name="$(basename "$0")"
 
 usage() {
-  cat <<'EOF'
-Usage: gen-ssh-key.sh [-t ed25519|ecdsa|rsa] [-f path] [-C comment] [-y]
+  cat <<EOF
+Usage: $script_name [-t ed25519|ecdsa|rsa] [-f path] [-C comment] [-y] [type]
 
 Options:
   -t, --type     Key type: ed25519, ecdsa (521-bit), or rsa (4096-bit)
@@ -137,25 +138,29 @@ fi
 
 mkdir -p "$(dirname "$key_path")"
 
-if [[ -e "$key_path" ]] && [[ "$force_overwrite" -ne 1 ]]; then
-  read -r -p "File '$key_path' already exists. Type 'yes' to overwrite: " overwrite
-  if [[ "${overwrite,,}" != "yes" ]]; then
-    echo "Aborted without overwriting existing key."
-    exit 1
+if [[ -e "$key_path" ]]; then
+  if [[ "$force_overwrite" -ne 1 ]]; then
+    read -r -p "File '$key_path' already exists. Type 'yes' to overwrite: " overwrite
+    case "$overwrite" in
+      yes|YES|Yes) ;;
+      *)
+        echo "Aborted without overwriting existing key."
+        exit 1
+        ;;
+    esac
   fi
-  rm -f "$key_path" "${key_path}.pub"
-elif [[ -e "$key_path" ]] && [[ "$force_overwrite" -eq 1 ]]; then
   rm -f "$key_path" "${key_path}.pub"
 fi
 
 if [[ -z "$comment" ]]; then
   current_user="${USER:-$(id -un)}"
-  default_comment="${current_user}@$(hostname)"
+  host_name="${HOSTNAME:-$(command -v hostname >/dev/null 2>&1 && hostname || uname -n)}"
+  default_comment="${current_user}@${host_name}"
   read -r -p "Key comment [$default_comment]: " comment
   comment="${comment:-$default_comment}"
 fi
 
-ssh-keygen -t "$key_type" "${extra_args[@]}" -C "$comment" -f "$key_path"
+ssh-keygen -t "$key_type" ${extra_args[@]+"${extra_args[@]}"} -C "$comment" -f "$key_path"
 
 chmod 600 "$key_path"
 chmod 644 "${key_path}.pub"
