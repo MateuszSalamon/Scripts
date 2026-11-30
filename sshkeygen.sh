@@ -19,12 +19,11 @@ tmp_public=""
 
 cleanup() {
   local exit_code=$?
-  if [[ -n "$tmp_private" ]]; then
-    rm -f "$tmp_private" "$tmp_public"
-  fi
+  [[ -n "$tmp_private" ]] && rm -f "$tmp_private"
+  [[ -n "$tmp_public" ]] && rm -f "$tmp_public"
   exit "$exit_code"
 }
-trap cleanup EXIT INT TERM
+trap cleanup EXIT
 
 usage() {
   cat <<EOF
@@ -39,7 +38,24 @@ Options:
 EOF
 }
 
+parse_positional() {
+  if [[ -z "$requested_type" ]]; then
+    requested_type="$1"
+  else
+    echo "Error: unexpected argument '$1'." >&2
+    usage >&2
+    exit 1
+  fi
+}
+
+end_of_opts=0
 while [[ $# -gt 0 ]]; do
+  if [[ "$end_of_opts" -eq 1 ]]; then
+    parse_positional "$1"
+    shift
+    continue
+  fi
+
   case "$1" in
     -t|--type)
       [[ $# -ge 2 ]] || { echo "Error: $1 requires an argument." >&2; exit 1; }
@@ -65,8 +81,8 @@ while [[ $# -gt 0 ]]; do
       exit 0
       ;;
     --)
+      end_of_opts=1
       shift
-      break
       ;;
     -*)
       echo "Error: unknown option '$1'." >&2
@@ -74,14 +90,8 @@ while [[ $# -gt 0 ]]; do
       exit 1
       ;;
     *)
-      if [[ -z "$requested_type" ]]; then
-        requested_type="$1"
-        shift
-      else
-        echo "Error: unexpected argument '$1'." >&2
-        usage >&2
-        exit 1
-      fi
+      parse_positional "$1"
+      shift
       ;;
   esac
 done
@@ -115,7 +125,7 @@ if [[ -n "$requested_type" ]]; then
     exit 1
   fi
 else
-  echo "Select SSH key type:"
+  echo "Select SSH key type:" >&2
   PS3="Enter choice (1-4): "
   options=("ed25519 (recommended)" "ecdsa" "rsa (4096-bit)" "Quit")
 
@@ -130,7 +140,7 @@ else
           echo "Error: no input received." >&2
           exit 1
         fi
-        echo "Invalid selection. Please enter 1, 2, 3, or 4."
+        echo "Invalid selection. Please enter 1, 2, 3, or 4." >&2
         ;;
     esac
   done
